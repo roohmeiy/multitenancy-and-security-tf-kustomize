@@ -1,0 +1,99 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  labels:
+    tenant: acme-corp
+  name: acme-corp
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  annotations:
+    iam.gke.io/gcp-service-account: acme-corp-gsa@tenanthub-prod.iam.gserviceaccount.com
+  labels:
+    tenant: acme-corp
+  name: acme-corp-app-sa
+  namespace: acme-corp
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  labels:
+    tenant: acme-corp
+  name: acme-corp-secret-reader
+  namespace: acme-corp
+rules:
+- apiGroups:
+  - ""
+  resourceNames:
+  - tenant-db-secret
+  resources:
+  - secrets
+  verbs:
+  - get
+  - list
+  - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  labels:
+    tenant: acme-corp
+  name: acme-corp-secret-reader-binding
+  namespace: acme-corp
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: acme-corp-secret-reader
+subjects:
+- kind: ServiceAccount
+  name: acme-corp-app-sa
+  namespace: acme-corp
+---
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  labels:
+    tenant: acme-corp
+  name: acme-corp-tenant-db-secret
+  namespace: acme-corp
+spec:
+  data:
+  - remoteRef:
+      key: tenant-acme-corp-credentials
+    secretKey: credentials
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: gcp-secret-store
+  target:
+    creationPolicy: Owner
+    name: tenant-db-secret
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  labels:
+    tenant: acme-corp
+  name: acme-corp-tenant-egress-policy
+  namespace: acme-corp
+spec:
+  egress:
+  - ports:
+    - port: 53
+      protocol: UDP
+    - port: 53
+      protocol: TCP
+    to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+  - ports:
+    - port: 5432
+      protocol: TCP
+    to:
+    - ipBlock:
+        cidr: 10.20.30.40/32
+  podSelector: {}
+  policyTypes:
+  - Egress

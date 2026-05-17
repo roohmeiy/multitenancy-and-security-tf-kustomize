@@ -1,0 +1,5 @@
+# Task 2 — Secret Isolation & Security
+
+Scoping the IAM binding to a single Secret Manager secret prevents a compromised tenant workload from gaining broad read access to all secrets in the project. If IAM were granted at the project level, an attacker who compromises one tenant’s pod could enumerate and retrieve credentials for other tenants as well, leading to a full cross-tenant data breach. By restricting access to only the tenant-specific secret, the blast radius is minimized and each tenant is isolated at the identity and permissions layer.
+
+A NetworkPolicy alone is not sufficient for tenant isolation in a shared-cluster SaaS model because it only controls pod-to-pod and pod-to-network traffic, not access to Kubernetes API resources or cloud-level permissions. Even with strict network rules, a compromised workload could still exploit overly broad IAM roles, read secrets, or interact with other Kubernetes resources within the same namespace or cluster. True isolation requires multiple layers working together, including IAM scoping, Kubernetes RBAC, secret isolation, and identity-based access control.

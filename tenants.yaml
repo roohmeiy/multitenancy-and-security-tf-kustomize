@@ -1,0 +1,6 @@
+tenants:
+  - name: acme-corp
+    db_password: AcmeSecurePass123
+
+  - name: globex
+    db_password: GlobexSecurePass456

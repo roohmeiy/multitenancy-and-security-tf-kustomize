@@ -1,0 +1,177 @@
+name: Tenant Onboarding
+
+on:
+  push:
+    paths:
+      - 'tenants.yaml'
+
+jobs:
+  onboard-tenant:
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: write
+      pull-requests: write
+
+    env:
+      TF_WORKING_DIR: task1/terraform-modules
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+
+      - name: Authenticate to GCP
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: '${{ secrets.GCP_SA_KEY }}'
+
+      - name: Setup gcloud
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Install Dependencies
+        run: |
+          sudo wget -O /usr/local/bin/yq \
+          https://github.com/mikefarah/yq/releases/latest/download/yq_linux_amd64
+
+          sudo chmod +x /usr/local/bin/yq
+
+          curl -s \
+          https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack/install_kustomize.sh \
+          | bash
+
+          sudo mv kustomize /usr/local/bin/
+
+          sudo apt-get update
+          sudo apt-get install -y jq
+
+      - name: Generate Terraform tfvars
+        env:
+          PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+          REGION: ${{ secrets.GCP_REGION }}
+          DB_INSTANCE_NAME: ${{ secrets.DB_INSTANCE_NAME }}
+
+        run: |
+          yq -o=json '.tenants' tenants.yaml > tenants.json
+
+          jq \
+            --arg project_id "$PROJECT_ID" \
+            --arg region "$REGION" \
+            --arg db_instance_name "$DB_INSTANCE_NAME" \
+            '
+            {
+              project_id: $project_id,
+              region: $region,
+              db_instance_name: $db_instance_name,
+
+              tenants:
+                map(
+                  {
+                    (.name): {
+                      db_password: .db_password
+                    }
+                  }
+                ) | add
+            }
+            ' tenants.json \
+            > task1/terraform-modules/terraform.auto.tfvars.json
+
+      - name: Terraform Init
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: terraform init
+
+      - name: Terraform Apply
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: terraform apply -auto-approve
+
+      - name: Generate Kustomize Overlays
+        env:
+          PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+          DB_IP: ${{ secrets.DB_IP }}
+
+        run: |
+          mkdir -p task1/k8s/overlays
+
+          for tenant in $(yq '.tenants[].name' tenants.yaml); do
+
+            mkdir -p task1/k8s/overlays/$tenant
+
+            cat > task1/k8s/overlays/$tenant/kustomization.yaml <<EOF
+          apiVersion: kustomize.config.k8s.io/v1beta1
+          kind: Kustomization
+
+          namespace: $tenant
+
+          resources:
+            - ../../base
+
+          namePrefix: $tenant-
+
+          commonLabels:
+            tenant: $tenant
+
+          patches:
+            - target:
+                kind: ServiceAccount
+                name: app-sa
+
+              patch: |-
+                - op: replace
+                  path: /metadata/annotations/iam.gke.io~1gcp-service-account
+                  value: ${tenant}-gsa@${PROJECT_ID}.iam.gserviceaccount.com
+
+            - target:
+                kind: ExternalSecret
+                name: tenant-db-secret
+
+              patch: |-
+                - op: replace
+                  path: /spec/data/0/remoteRef/key
+                  value: tenant-${tenant}-credentials
+            
+            - target:
+                kind: NetworkPolicy
+                name: tenant-egress-policy
+
+              patch: |-
+                - op: replace
+                  path: /spec/egress/1/to/0/ipBlock/cidr
+                  value: ${DB_IP}/32
+          EOF
+
+          done
+
+      - name: Validate Kustomize Build
+        run: |
+          for tenant in $(yq '.tenants[].name' tenants.yaml); do
+
+            kustomize build task1/k8s/overlays/$tenant
+
+          done
+
+      - name: Commit Overlay Files
+        run: |
+          git config --global user.name "github-actions"
+          git config --global user.email "actions@github.com"
+
+          BRANCH_NAME=tenant-onboarding-${{ github.run_id }}
+
+          git checkout -b $BRANCH_NAME
+
+          git add task1/k8s/overlays
+
+          git commit -m "Add tenant overlays" \
+            || echo "No changes to commit"
+
+          git push origin $BRANCH_NAME
+
+      - name: Open Pull Request
+        uses: peter-evans/create-pull-request@v6
+        with:
+          branch: tenant-onboarding-${{ github.run_id }}
+          title: "Tenant onboarding changes"
+          body: |
+            This PR contains generated tenant overlays,
+            Terraform changes, and Kubernetes manifests.

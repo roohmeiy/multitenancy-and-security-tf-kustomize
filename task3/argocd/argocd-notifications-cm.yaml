@@ -1,0 +1,48 @@
+apiVersion: v1
+kind: ConfigMap
+
+metadata:
+  name: argocd-notifications-cm
+  namespace: argocd
+
+data:
+
+  service.slack: |
+    token: $slack-token
+
+  trigger.on-health-degraded: |
+    - description: Application became Degraded
+      send:
+        - app-health-alert
+      when: app.status.health.status == 'Degraded'
+
+  trigger.on-sync-outofsync: |
+    - description: Application became OutOfSync
+      send:
+        - app-health-alert
+      when: app.status.sync.status == 'OutOfSync'
+
+  template.app-health-alert: |
+    slack:
+      attachments: |
+        [{
+          "title": "{{.app.metadata.name}}",
+          "title_link": "https://argocd.example.com/applications/{{.app.metadata.name}}",
+          "fields": [
+            {
+              "title": "Environment",
+              "value": "{{.app.metadata.labels.environment}}",
+              "short": true
+            },
+            {
+              "title": "Health",
+              "value": "{{.app.status.health.status}}",
+              "short": true
+            },
+            {
+              "title": "Sync",
+              "value": "{{.app.status.sync.status}}",
+              "short": true
+            }
+          ]
+        }]

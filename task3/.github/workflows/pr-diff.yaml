@@ -1,0 +1,90 @@
+name: Kustomize PR Diff
+
+on:
+  pull_request:
+    paths:
+      - "task1/k8s/**"
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  kustomize-diff:
+    runs-on: ubuntu-latest
+
+    steps:
+      # Checkout PR branch
+      - name: Checkout PR branch
+        uses: actions/checkout@v4
+        with:
+          path: pr
+
+      # Checkout main branch
+      - name: Checkout main branch
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: main
+
+      # Install Kustomize
+      - name: Install Kustomize
+        run: |
+          curl -s \
+          https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack/install_kustomize.sh \
+          | bash
+
+          sudo mv kustomize /usr/local/bin/
+
+      # Build PR manifests
+      - name: Build PR manifests
+        run: |
+          mkdir -p pr-output
+
+          for dir in pr/task1/k8s/overlays/*; do
+
+            tenant=$(basename $dir)
+
+            kustomize build $dir \
+              > pr-output/$tenant.yaml
+
+          done
+
+      # Build MAIN manifests
+      - name: Build MAIN manifests
+        run: |
+          mkdir -p main-output
+
+          for dir in main/task1/k8s/overlays/*; do
+
+            tenant=$(basename $dir)
+
+            kustomize build $dir \
+              > main-output/$tenant.yaml
+
+          done
+
+      # Generate diff
+      - name: Compare outputs
+        run: |
+          diff -ruN main-output pr-output > diff.txt || true
+
+      # Comment diff on PR
+      - name: Post PR Comment
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+
+            const diff = fs.readFileSync('diff.txt', 'utf8') || 'No changes detected';
+
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body:
+                "## 🔍 Kustomize Rendered Manifest Diff\n\n" +
+                "```diff\n" +
+                diff +
+                "\n```"
+            });
